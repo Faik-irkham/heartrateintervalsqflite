@@ -34,6 +34,7 @@ dependencies {
 ### Langkah 2: Membuat Data Layer (Room)
 
 1. **Entity (`HeartRateRecord.kt`)**:
+
    ```kotlin
    @Entity(tableName = "heart_rate_records")
    data class HeartRateRecord(
@@ -44,6 +45,7 @@ dependencies {
    ```
 
 2. **DAO (`HeartRateDao.kt`)**:
+
    ```kotlin
    @Dao
    interface HeartRateDao {
@@ -81,7 +83,7 @@ Penting untuk mendeklarasikan izin ini di `AndroidManifest.xml`:
 ## 📱 Cara Menggunakan
 
 1. **Grant Permissions**: Saat pertama kali dibuka, berikan izin Sensor dan Notifikasi.
-2. **Background Access**: 
+2. **Background Access**:
    - Masuk ke **Settings > Apps > Permissions** di jam tangan.
    - Pilih aplikasi ini, lalu setel Sensors ke **"Allow all the time"**.
 3. **Battery Optimization**: Klik tombol **"Optimize Battery"** di dalam aplikasi dan pilih "Allow" agar Android tidak mematikan service latar belakang.
@@ -89,7 +91,7 @@ Penting untuk mendeklarasikan izin ini di `AndroidManifest.xml`:
 
 ---
 
-## 🏗 Struktur Proyek
+## Struktur Proyek
 
 ```text
 com.flutfy.heartrateintervalsqflite
