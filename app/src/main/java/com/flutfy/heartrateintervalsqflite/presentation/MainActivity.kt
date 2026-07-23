@@ -36,9 +36,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
+import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.material3.*
 import com.flutfy.heartrateintervalsqflite.R
+import com.flutfy.heartrateintervalsqflite.data.AppDatabase
+import com.flutfy.heartrateintervalsqflite.data.HeartRateRecord
 import com.flutfy.heartrateintervalsqflite.data.MonitoringPreference
 import com.flutfy.heartrateintervalsqflite.presentation.theme.HeartRateIntervalSqfliteTheme
 import com.flutfy.heartrateintervalsqflite.service.HeartRateAlarmReceiver
@@ -60,6 +63,8 @@ fun HeartRateIntervalSqliteApp() {
     HeartRateIntervalSqfliteTheme {
         val context = LocalContext.current
         val prefs = remember { MonitoringPreference(context) }
+        val database = remember { AppDatabase.getDatabase(context) }
+        val history by database.heartRateDao().getAll().collectAsState(initial = emptyList())
 
         var heartRate by remember { mutableFloatStateOf(prefs.lastHeartRate) }
         var isMonitoring by remember { mutableStateOf(prefs.isMonitoring) }
@@ -188,6 +193,7 @@ fun HeartRateIntervalSqliteApp() {
                         isMeasuring = isMeasuring,
                         selectedInterval = selectedInterval,
                         lastReadingTime = lastReadingTime,
+                        history = history,
                         onIntervalChange = {
                             selectedInterval = it
                             prefs.selectedInterval = it
@@ -218,6 +224,7 @@ fun MainScreen(
     isMeasuring: Boolean,
     selectedInterval: Int,
     lastReadingTime: String,
+    history: List<HeartRateRecord>,
     onIntervalChange: (Int) -> Unit,
     onToggleMonitoring: () -> Unit
 ) {
@@ -281,6 +288,30 @@ fun MainScreen(
                     colors = if (isMonitoring) ButtonDefaults.buttonColors(containerColor = Color.Red) else ButtonDefaults.buttonColors()
                 ) {
                     Text(text = if (isMonitoring) stringResource(R.string.stop_monitoring) else stringResource(R.string.start_monitoring))
+                }
+            }
+
+            if (history.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "History",
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
+                    )
+                }
+                items(history.take(10)) { record ->
+                    val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(record.timestamp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(text = time, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            text = "${record.heartRate.toInt()} BPM",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
