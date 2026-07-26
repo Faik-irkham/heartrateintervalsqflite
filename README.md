@@ -1,93 +1,39 @@
 # Wear OS Heart Rate Interval Monitor (Room/SQLite)
 
-Aplikasi Wear OS untuk memantau detak jantung secara berkala (interval) dan menyimpannya ke dalam database lokal menggunakan **Room (SQLite)**. Aplikasi ini dirancang untuk tetap berjalan di latar belakang bahkan saat layar mati.
+Aplikasi Wear OS untuk memantau detak jantung secara berkala (interval) dan menyimpannya ke dalam database lokal menggunakan **Room (SQLite)**. Aplikasi ini dirancang untuk tetap berjalan di latar belakang secara presisi, bahkan saat layar mati atau perangkat dalam mode hemat daya.
 
 ## Fitur Utama
 
 - **Pemantauan Berkala**: Pilihan interval 3, 5, atau 10 menit.
-- **Background Tracking**: Tetap mengukur detak jantung saat layar mati menggunakan `AlarmClock` yang presisi.
-- **Penyimpanan Lokal**: Menyimpan riwayat detak jantung ke database SQLite (Room).
-- **Auto-Restart**: Monitoring otomatis berjalan kembali setelah perangkat di-reboot.
-- **Battery Friendly**: Menggunakan sensor hanya saat diperlukan (on-demand) dengan optimasi `WakeLock`.
+- **Background Tracking**: Menggunakan `AlarmClock` yang presisi untuk menjadwalkan pengukuran saat perangkat tidur.
+- **Penyimpanan Lokal**: Riwayat detak jantung disimpan secara permanen di database SQLite menggunakan **Room**.
+- **Auto-Restart**: Monitoring otomatis berjalan kembali setelah perangkat di-reboot (Boot Receiver).
+- **Modern UI**: Dibangun menggunakan **Compose for Wear OS** dengan Material 3.
+- **Smart Permission Flow**: Pengecekan izin otomatis (Sensors, Notifications, Background Access, dan Exact Alarms) dengan sinkronisasi langsung saat kembali dari pengaturan.
 
 ---
 
-## Panduan Pembuatan
+## Persyaratan Sistem & Izin
 
-### Langkah 1: Konfigurasi Build (Gradle)
+Aplikasi ini memerlukan beberapa izin khusus agar dapat berfungsi maksimal di versi Android terbaru (Android 13/14+):
 
-Tambahkan dependensi untuk **Room** dan **KSP** di `app/build.gradle.kts`:
-
-```kotlin
-plugins {
-    alias(libs.plugins.ksp) // Tambahkan plugin KSP
-}
-
-dependencies {
-    // Room Database
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
-    ksp(libs.room.compiler)
-}
-```
-
-### Langkah 2: Membuat Data Layer (Room)
-
-1. **Entity (`HeartRateRecord.kt`)**:
-
-   ```kotlin
-   @Entity(tableName = "heart_rate_records")
-   data class HeartRateRecord(
-       @PrimaryKey(autoGenerate = true) val id: Long = 0,
-       val heartRate: Float,
-       val timestamp: Long = System.currentTimeMillis()
-   )
-   ```
-
-2. **DAO (`HeartRateDao.kt`)**:
-
-   ```kotlin
-   @Dao
-   interface HeartRateDao {
-       @Insert(onConflict = OnConflictStrategy.REPLACE)
-       suspend fun insert(record: HeartRateRecord)
-
-       @Query("SELECT * FROM heart_rate_records ORDER BY timestamp DESC")
-       fun getAll(): Flow<List<HeartRateRecord>>
-   }
-   ```
-
-3. **Database (`AppDatabase.kt`)**: Singleton untuk akses database.
-
-### Langkah 3: Background Service & Alarm
-
-Aplikasi menggunakan kombinasi **Foreground Service** dan **AlarmManager**:
-
-- **HeartRateIntervalService**: Menangani pendaftaran sensor dan penyimpanan data ke Room.
-- **HeartRateAlarmReceiver**: Dipicu oleh `AlarmManager` untuk menjalankan service setiap interval yang dipilih.
-
-### Langkah 4: Pengaturan Izin (Permissions)
-
-Penting untuk mendeklarasikan izin ini di `AndroidManifest.xml`:
-
-```xml
-<uses-permission android:name="android.permission.BODY_SENSORS" />
-<uses-permission android:name="android.permission.BODY_SENSORS_BACKGROUND" />
-<uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
-<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-```
+1.  **Body Sensors**: Untuk membaca detak jantung saat aplikasi terbuka.
+2.  **Notifications**: Untuk menampilkan status monitoring di bilah notifikasi (Foreground Service).
+3.  **Background Sensors ("Allow all the time")**: Wajib diberikan agar sensor tetap bisa dibaca saat layar mati atau jam tangan tidak sedang aktif digunakan.
+4.  **Alarms & Reminders (Exact Alarms)**: Wajib diaktifkan di pengaturan sistem agar jadwal pengukuran tetap tepat waktu (presisi) dan tidak ditunda oleh sistem penghemat baterai Android.
 
 ---
 
 ## 📱 Cara Menggunakan
 
-1. **Grant Permissions**: Saat pertama kali dibuka, berikan izin Sensor dan Notifikasi.
-2. **Background Access**:
-   - Masuk ke **Settings > Apps > Permissions** di jam tangan.
-   - Pilih aplikasi ini, lalu setel Sensors ke **"Allow all the time"**.
-3. **Battery Optimization**: Klik tombol **"Optimize Battery"** di dalam aplikasi dan pilih "Allow" agar Android tidak mematikan service latar belakang.
-4. **Start**: Pilih interval (3/5/10 menit) lalu tekan tombol **"Start Monitoring"**.
+1.  **Grant Permissions**: Saat pertama kali dibuka, berikan izin Sensor dan Notifikasi.
+2.  **Enable Background Access**:
+    - Aplikasi akan mengarahkan Anda ke pengaturan.
+    - Cari bagian Permissions, pilih Sensors, lalu setel ke **"Allow all the time"**.
+3.  **Enable Alarms & Reminders**:
+    - Klik tombol **"Open Alarm Settings"** yang muncul jika izin ini belum aktif.
+    - Cari aplikasi ini dan aktifkan opsi **"Allow setting alarms and reminders"**.
+4.  **Start Monitoring**: Setelah semua izin diberikan, aplikasi akan otomatis masuk ke layar utama. Pilih interval dan tekan **"Start"**.
 
 ---
 
@@ -96,21 +42,22 @@ Penting untuk mendeklarasikan izin ini di `AndroidManifest.xml`:
 ```text
 com.flutfy.heartrateintervalsqflite
 ├── data
-│   ├── AppDatabase.kt        # Singleton Database
-│   ├── HeartRateDao.kt       # Interface Query
-│   ├── HeartRateRecord.kt    # Definisi Tabel
-│   └── MonitoringPreference.kt # Status Monitoring
+│   ├── AppDatabase.kt        # Singleton Database Room
+│   ├── HeartRateDao.kt       # Interface Query SQL
+│   ├── HeartRateRecord.kt    # Entity/Definisi Tabel
+│   └── MonitoringPreference.kt # Penyimpanan status (SharedPrefs)
 ├── service
-│   ├── HeartRateIntervalService.kt # Logika Sensor & Database Insert
-│   ├── HeartRateAlarmReceiver.kt   # Penjadwal Pengulangan
+│   ├── HeartRateIntervalService.kt # Foreground Service (Logika Sensor)
+│   ├── HeartRateAlarmReceiver.kt   # Penjadwal Exact Alarm
 │   └── BootReceiver.kt             # Auto-start setelah Reboot
 └── presentation
-    ├── MainActivity.kt       # UI Utama (Compose Wear OS)
+    ├── MainActivity.kt       # UI Utama & Logika Izin (Compose)
     └── theme                 # Wear OS Material3 Theme
 ```
 
 ## Catatan Teknis
 
-- **Presisi**: Menggunakan `AlarmManager.setAlarmClock` untuk menembus Doze Mode.
-- **Keamanan Data**: Menggunakan Coroutines (`serviceScope`) untuk operasi database agar UI tetap responsif.
-- **Wakelock**: Memastikan CPU tetap terjaga selama 30 detik saat proses sinkronisasi sensor detak jantung.
+- **Foreground Service**: Menggunakan tipe `health` (wajib di Android 14+) untuk memastikan layanan tidak dimatikan paksa.
+- **Database Threading**: Menggunakan Kotlin Coroutines untuk memastikan penulisan ke database tidak mengganggu responsivitas UI.
+- **WakeLock**: CPU dijaga tetap aktif selama maksimal 30 detik saat proses pembacaan sensor detak jantung berlangsung di latar belakang.
+- **Target SDK**: Dioptimalkan untuk **Android 15 (API 35)**.

@@ -35,6 +35,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
@@ -62,6 +65,7 @@ class MainActivity : ComponentActivity() {
 fun HeartRateIntervalSqliteApp() {
     HeartRateIntervalSqfliteTheme {
         val context = LocalContext.current
+        val lifecycleOwner = LocalLifecycleOwner.current
         val prefs = remember { MonitoringPreference(context) }
         val database = remember { AppDatabase.getDatabase(context) }
         val history by database.heartRateDao().getAll().collectAsState(initial = emptyList())
@@ -72,18 +76,18 @@ fun HeartRateIntervalSqliteApp() {
         var selectedInterval by remember { mutableStateOf(prefs.selectedInterval) }
         var lastReadingTime by remember { mutableStateOf(prefs.lastReadingTime) }
 
-        val mainPermissions = mutableListOf(Manifest.permission.BODY_SENSORS)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            mainPermissions.add(Manifest.permission.POST_NOTIFICATIONS)
+        val mainPermissions = remember {
+            val list = mutableListOf(Manifest.permission.BODY_SENSORS)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                list.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            list
         }
 
         var permissionsGranted by remember {
             mutableStateOf(
                 mainPermissions.all {
-                    ContextCompat.checkSelfPermission(
-                        context,
-                        it
-                    ) == PackageManager.PERMISSION_GRANTED
+                    ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
                 }
             )
         }
@@ -99,6 +103,32 @@ fun HeartRateIntervalSqliteApp() {
             )
         }
 
+        var canScheduleExactAlarms by remember {
+            mutableStateOf(
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                    alarmManager.canScheduleExactAlarms()
+                } else true
+            )
+        }
+
+        fun checkAllPermissions() {
+            permissionsGranted = mainPermissions.all {
+                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            }
+            backgroundPermissionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.BODY_SENSORS_BACKGROUND
+                ) == PackageManager.PERMISSION_GRANTED
+            } else true
+            
+            canScheduleExactAlarms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+                alarmManager.canScheduleExactAlarms()
+            } else true
+        }
+
         val launcher = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) { result ->
@@ -111,6 +141,19 @@ fun HeartRateIntervalSqliteApp() {
             backgroundPermissionGranted = isGranted
         }
 
+        // Re-check permissions when coming back to app
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    checkAllPermissions()
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
+        }
+
         LaunchedEffect(Unit) {
             if (!permissionsGranted) {
                 launcher.launch(mainPermissions.toTypedArray())
@@ -120,10 +163,10 @@ fun HeartRateIntervalSqliteApp() {
         // Check background permission when foreground is granted
         LaunchedEffect(permissionsGranted) {
             if (permissionsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                backgroundPermissionGranted = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.BODY_SENSORS_BACKGROUND
+                ) == PackageManager.PERMISSION_GRANTED
             }
-            backgroundPermissionGranted = ContextCompat.checkSelfPermission(
-                context, Manifest.permission.BODY_SENSORS_BACKGROUND
-            ) == PackageManager.PERMISSION_GRANTED
         }
 
         // Receiver for HR updates from service
@@ -169,23 +212,37 @@ fun HeartRateIntervalSqliteApp() {
                     .background(MaterialTheme.colorScheme.background)
             ) {
                 if (!permissionsGranted) {
-                    PermissionDeniedScreen("Sensors & Notification required") {
-                        launcher.launch(mainPermissions.toTypedArray())
-                    }
-                } else if (!backgroundPermissionGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    BackgroundPermissionScreen(
-                        onGrantClicked = {
-                            // First try to request it formally so system shows it in settings
-                            backgroundLauncher.launch(Manifest.permission.BODY_SENSORS_BACKGROUND)
+                    PermissionDeniedScreen(
+                        message = "Sensors & Notification required",
+                        onRequestPermission = {
+                            launcher.launch(mainPermissions.toTypedArray())
                         },
                         onOpenSettings = {
-                            val intent =
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                    data = Uri.fromParts("package", context.packageName, null)
-                                }
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                            }
                             context.startActivity(intent)
                         }
                     )
+                } else if (!backgroundPermissionGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    BackgroundPermissionScreen(
+                        onGrantClicked = {
+                            backgroundLauncher.launch(Manifest.permission.BODY_SENSORS_BACKGROUND)
+                        },
+                        onOpenSettings = {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                            }
+                            context.startActivity(intent)
+                        }
+                    )
+                } else if (!canScheduleExactAlarms && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    ExactAlarmPermissionScreen {
+                        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                            data = Uri.fromParts("package", context.packageName, null)
+                        }
+                        context.startActivity(intent)
+                    }
                 } else {
                     MainScreen(
                         heartRate = heartRate,
@@ -344,15 +401,83 @@ fun IntervalButton(minutes: Int, isSelected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun PermissionDeniedScreen(message: String, onRequestPermission: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(text = message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-        Button(onClick = onRequestPermission, modifier = Modifier.padding(top = 16.dp)) {
-            Text("Grant")
+fun PermissionDeniedScreen(message: String, onRequestPermission: () -> Unit, onOpenSettings: () -> Unit) {
+    val listState = rememberTransformingLazyColumnState()
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            contentPadding = contentPadding,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            state = listState
+        ) {
+            item {
+                Text(
+                    text = "Permission Required",
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 16.dp)
+                )
+            }
+            item {
+                Text(
+                    text = message,
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            }
+            item {
+                Button(onClick = onRequestPermission, modifier = Modifier.fillMaxWidth()) {
+                    Text("1. Grant Permissions")
+                }
+            }
+            item {
+                Text(
+                    text = "If dialog doesn't appear:",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+            item {
+                FilledTonalButton(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                    Text("2. Open Settings")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ExactAlarmPermissionScreen(onOpenSettings: () -> Unit) {
+    val listState = rememberTransformingLazyColumnState()
+    ScreenScaffold(scrollState = listState) { contentPadding ->
+        TransformingLazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            contentPadding = contentPadding,
+            horizontalAlignment = Alignment.CenterHorizontally,
+            state = listState
+        ) {
+            item {
+                Text(
+                    text = "Alarms & Reminders",
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 16.dp)
+                )
+            }
+            item {
+                Text(
+                    text = "To schedule heart rate measurements accurately, please enable 'Alarms & Reminders' for this app.",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            }
+            item {
+                Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) {
+                    Text("Open Alarm Settings")
+                }
+            }
         }
     }
 }
