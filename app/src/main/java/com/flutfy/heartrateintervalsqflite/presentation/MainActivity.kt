@@ -17,7 +17,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
-import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -38,6 +37,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
@@ -62,19 +63,17 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun HeartRateIntervalSqliteApp() {
+fun HeartRateIntervalSqliteApp(viewModel: HeartRateViewModel = viewModel()) {
     HeartRateIntervalSqfliteTheme {
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
-        val prefs = remember { MonitoringPreference(context) }
-        val database = remember { AppDatabase.getDatabase(context) }
-        val history by database.heartRateDao().getAll().collectAsState(initial = emptyList())
 
-        var heartRate by remember { mutableFloatStateOf(prefs.lastHeartRate) }
-        var isMonitoring by remember { mutableStateOf(prefs.isMonitoring) }
-        var isMeasuring by remember { mutableStateOf(false) }
-        var selectedInterval by remember { mutableStateOf(prefs.selectedInterval) }
-        var lastReadingTime by remember { mutableStateOf(prefs.lastReadingTime) }
+        val history by viewModel.history.collectAsStateWithLifecycle()
+        val heartRate by viewModel.heartRate.collectAsStateWithLifecycle()
+        val isMonitoring by viewModel.isMonitoring.collectAsStateWithLifecycle()
+        val isMeasuring by viewModel.isMeasuring.collectAsStateWithLifecycle()
+        val selectedInterval by viewModel.selectedInterval.collectAsStateWithLifecycle()
+        val lastReadingTime by viewModel.lastReadingTime.collectAsStateWithLifecycle()
 
         val mainPermissions = remember {
             val list = mutableListOf(Manifest.permission.BODY_SENSORS)
@@ -122,7 +121,7 @@ fun HeartRateIntervalSqliteApp() {
                     Manifest.permission.BODY_SENSORS_BACKGROUND
                 ) == PackageManager.PERMISSION_GRANTED
             } else true
-            
+
             canScheduleExactAlarms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
                 alarmManager.canScheduleExactAlarms()
@@ -175,18 +174,13 @@ fun HeartRateIntervalSqliteApp() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     when (intent?.action) {
                         HeartRateIntervalService.ACTION_HR_MEASURING -> {
-                            isMeasuring = true
+                            viewModel.setMeasuring(true)
                         }
 
                         HeartRateIntervalService.ACTION_HR_UPDATE -> {
                             val rate =
                                 intent.getFloatExtra(HeartRateIntervalService.EXTRA_HR_VALUE, 0f)
-                            isMeasuring = false
-                            if (rate > 0) {
-                                heartRate = rate
-                                lastReadingTime =
-                                    SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-                            }
+                            viewModel.updateHeartRate(rate)
                         }
                     }
                 }
@@ -252,19 +246,10 @@ fun HeartRateIntervalSqliteApp() {
                         lastReadingTime = lastReadingTime,
                         history = history,
                         onIntervalChange = {
-                            selectedInterval = it
-                            prefs.selectedInterval = it
+                            viewModel.setInterval(it)
                         },
                         onToggleMonitoring = {
-                            if (isMonitoring) {
-                                stopMonitoring(context, prefs)
-                                isMonitoring = false
-                                isMeasuring = false
-                            } else {
-                                startMonitoring(context, selectedInterval, prefs)
-                                isMonitoring = true
-                                isMeasuring = true
-                            }
+                            viewModel.toggleMonitoring()
                         }
                     )
                 }
@@ -527,60 +512,4 @@ fun BackgroundPermissionScreen(onGrantClicked: () -> Unit, onOpenSettings: () ->
             }
         }
     }
-}
-
-private fun startMonitoring(context: Context, intervalMinutes: Int, prefs: MonitoringPreference) {
-    prefs.isMonitoring = true
-    prefs.selectedInterval = intervalMinutes
-
-    val serviceIntent = Intent(context, HeartRateIntervalService::class.java).apply {
-        action = HeartRateIntervalService.ACTION_START
-        putExtra(HeartRateIntervalService.EXTRA_INTERVAL_MINUTES, intervalMinutes)
-    }
-    ContextCompat.startForegroundService(context, serviceIntent)
-
-    scheduleFirstAlarm(context, intervalMinutes)
-
-    val measureIntent = Intent(context, HeartRateIntervalService::class.java).apply {
-        action = HeartRateIntervalService.ACTION_MEASURE
-    }
-    ContextCompat.startForegroundService(context, measureIntent)
-}
-
-private fun scheduleFirstAlarm(context: Context, intervalMinutes: Int) {
-    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    val intent = Intent(context, HeartRateAlarmReceiver::class.java).apply {
-        putExtra(HeartRateIntervalService.EXTRA_INTERVAL_MINUTES, intervalMinutes)
-    }
-    val pendingIntent = PendingIntent.getBroadcast(
-        context, 0, intent,
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-
-    val intervalMillis = intervalMinutes * 60 * 1000L
-    val triggerAt = System.currentTimeMillis() + intervalMillis
-
-    Log.d("MainActivity", "Scheduling first EXACT alarm in $intervalMinutes mins")
-
-    val alarmInfo = AlarmManager.AlarmClockInfo(triggerAt, pendingIntent)
-    alarmManager.setAlarmClock(alarmInfo, pendingIntent)
-}
-
-private fun stopMonitoring(context: Context, prefs: MonitoringPreference) {
-    prefs.isMonitoring = false
-    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    val intent = Intent(context, HeartRateAlarmReceiver::class.java)
-    val pendingIntent = PendingIntent.getBroadcast(
-        context, 0, intent,
-        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-    )
-    if (pendingIntent != null) {
-        alarmManager.cancel(pendingIntent)
-        pendingIntent.cancel()
-    }
-
-    val serviceIntent = Intent(context, HeartRateIntervalService::class.java).apply {
-        action = HeartRateIntervalService.ACTION_STOP
-    }
-    context.startService(serviceIntent)
 }

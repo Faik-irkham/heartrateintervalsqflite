@@ -1,5 +1,0 @@
-- [ ] Align Kotlin and KSP versions in `libs.versions.toml`
-- [ ] Update Room version in `libs.versions.toml`
-- [ ] Run Gradle sync
-- [ ] Verify build with `./gradlew :app:kspDebugKotlin`
-- [ ] (Optional) Modify DAO return types if error persists
